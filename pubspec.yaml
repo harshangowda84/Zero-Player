@@ -1,0 +1,43 @@
+name: direct_flow_player
+description: A high-performance Android video player with deep linking support.
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  
+  # Video Player Engine (MPV-based, high performance)
+  media_kit: ^1.0.7
+  media_kit_video: ^1.0.7
+  media_kit_libs_video: ^1.0.7
+  
+  # UI Controls for Video Player
+  chewie: ^1.8.0
+  video_player: ^2.8.0
+  
+  # Networking and Downloads
+  dio: ^5.4.0
+  path_provider: ^2.1.2
+  
+  # Deep Linking
+  app_links: ^6.4.1
+  
+  # State Management
+  provider: ^6.1.0
+  
+  # Additional utilities
+  intl: ^0.19.0
+  permission_handler: ^12.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^2.0.0
+
+flutter:
+  uses-material-design: true

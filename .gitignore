@@ -1,0 +1,51 @@
+# Flutter build artifacts
+build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Misc
+*.class
+*.lock
+*.log
+*.pot
+*.properties
+
+# Android Studio
+.idea/
+.gradle/
+local.properties
+*.iml
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# Mac
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*.swo
+*~
+
+# IDE
+.idea/
+*.sublime-workspace
+
+# Env variables
+.env
+.env.local
+
+# Generated files
+*.g.dart
+*.freezed.dart
+*.config.dart
+
+# Binaries
+*.apk
+*.aab
+*.ipa
+*.app
+*.aar
+*.zip
