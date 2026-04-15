@@ -187,7 +187,7 @@ class _DownloadScreenState extends State<DownloadScreen>
         builder: (context, downloadManager, _) {
           return TabBarView(
             controller: _tabController,
-            physics: const NeverScrollableScrollPhysics(),
+            physics: const BouncingScrollPhysics(),
             children: [
               // Tab 1: New Download with animation
               _buildNewDownloadTab(downloadManager),

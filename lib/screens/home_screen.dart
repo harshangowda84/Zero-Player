@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../providers/deep_link_provider.dart';
 import '../providers/download_manager_provider.dart';
 import '../providers/watch_history_provider.dart';
 import '../utils/app_alerts.dart';
+import '../utils/url_utils.dart';
 import 'player_screen.dart';
 import 'download_screen.dart';
 
-/// Home Screen with deep link listener and quick play
+/// Redesigned Home Screen with clean modern light theme
 class HomeScreen extends StatefulWidget {
   const HomeScreen({Key? key}) : super(key: key);
 
@@ -15,27 +17,38 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   final TextEditingController _urlController = TextEditingController();
+  late TabController _tabController;
+  late AnimationController _fadeController;
+  late Animation<double> _fadeAnimation;
 
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 3, vsync: this);
+    // Optimized for high refresh rates with smooth timings
+    _fadeController = AnimationController(
+      duration: const Duration(milliseconds: 600),
+      vsync: this,
+    );
+    _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _fadeController, curve: Curves.easeOutCubic),
+    );
+    _fadeController.forward();
     _setupDeepLinkListener();
   }
 
   void _setupDeepLinkListener() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final deepLinkProvider = context.read<DeepLinkProvider>();
-      
-      // Check for initial deep link
+
       deepLinkProvider.getInitialLink().then((uri) {
         if (uri != null && deepLinkProvider.lastDeepLinkAction != null) {
           _handleDeepLinkAction(deepLinkProvider.lastDeepLinkAction!);
         }
       });
 
-      // Listen for deep link changes
       deepLinkProvider.addListener(() {
         if (deepLinkProvider.lastDeepLinkAction != null) {
           _handleDeepLinkAction(deepLinkProvider.lastDeepLinkAction!);
@@ -47,18 +60,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _handleDeepLinkAction(DeepLinkAction action) {
     if (action.action == 'play') {
-      _playVideo(action.url);
+      final title = action.name ?? UrlUtils.parseTitleFromUrl(action.url);
+      _playVideo(action.url, title);
     } else if (action.action == 'download') {
       _downloadVideo(action.url, action.name);
     }
   }
 
-  void _playVideo(String url) {
+  void _playVideo(String url, [String? title]) {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => PlayerScreen(
           url: url,
           isLocalFile: false,
+          videoTitle: title,
         ),
       ),
     );
@@ -84,429 +99,401 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       return;
     }
-
-    _playVideo(url);
+    final title = UrlUtils.parseTitleFromUrl(url);
+    _playVideo(url, title);
     _urlController.clear();
   }
 
+  void _showDeleteConfirmationDialog(BuildContext context, WatchHistoryItem video) {
+    AppAlerts.showCustomDialog(
+      context,
+      title: 'Remove from History?',
+      message: 'Are you sure you want to remove "${video.title}" from your watch history?',
+      negativeBtnText: 'Cancel',
+      positiveBtnText: 'Delete',
+      positiveButtonColor: Colors.red.shade400,
+      onPositiveClick: () {
+        context.read<WatchHistoryProvider>().removeFromHistory(video);
+        AppAlerts.showSuccess(
+          context,
+          title: 'Removed',
+          message: 'Video removed from history',
+          duration: const Duration(milliseconds: 2000),
+        );
+      },
+    );
+  }
+
+  /// Format duration in MM:SS or H:MM:SS format
+  String _formatDuration(Duration duration) {
+    if (duration == Duration.zero) {
+      return '0:00';
+    }
+    
+    final hours = duration.inHours;
+    final minutes = duration.inMinutes.remainder(60);
+    final seconds = duration.inSeconds.remainder(60);
+    
+    if (hours > 0) {
+      return '$hours:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    } else {
+      return '$minutes:${seconds.toString().padLeft(2, '0')}';
+    }
+  }
+
+  void _showPasteUrlDialog() {
+    final TextEditingController dialogUrlController = TextEditingController();
+    final FocusNode focusNode = FocusNode();
+    
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          title: const Text('Paste Video URL'),
+          content: SingleChildScrollView(
+            child: TextField(
+              controller: dialogUrlController,
+              focusNode: focusNode,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              enableSuggestions: false,
+              spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
+              decoration: InputDecoration(
+                hintText: 'Enter or paste URL...',
+                hintStyle: TextStyle(
+                  color: Colors.grey[400],
+                  fontWeight: FontWeight.w500,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: Colors.grey[300]!),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: Color(0xFF6366F1), width: 2),
+                ),
+                prefixIcon: Icon(Icons.link_rounded, color: Colors.grey[400]),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                focusNode.unfocus();
+                Navigator.pop(dialogContext);
+                dialogUrlController.dispose();
+                focusNode.dispose();
+              },
+              child: const Text(
+                'Cancel',
+                style: TextStyle(color: Color(0xFF6366F1), fontWeight: FontWeight.w600),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF6366F1),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: () {
+                final url = dialogUrlController.text.trim();
+                if (url.isEmpty) {
+                  AppAlerts.showError(
+                    context,
+                    message: 'Please enter a valid video URL',
+                  );
+                  return;
+                }
+                focusNode.unfocus();
+                Navigator.pop(dialogContext);
+                final title = UrlUtils.parseTitleFromUrl(url);
+                _playVideo(url, title);
+                dialogUrlController.dispose();
+                focusNode.dispose();
+              },
+              child: const Text(
+                'Play',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   @override
-  void dispose() {
+void dispose() {
     _urlController.dispose();
+    _tabController.dispose();
+    _fadeController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final screenHeight = MediaQuery.of(context).size.height;
+    final isMobileSmall = screenWidth < 360;
+    
     return Scaffold(
-      backgroundColor: const Color(0xFF0F1419),
-      appBar: AppBar(
-        title: const Text('DirectFlow Player',
-          style: TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.5,
-            color: Colors.white,
-          ),
-        ),
-        centerTitle: false,
-        elevation: 0,
-        backgroundColor: Colors.transparent,
-        foregroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                const Color(0xFF1A1F2E).withOpacity(0.95),
-                const Color(0xFF6B5FFF).withOpacity(0.1),
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-        ),
-      ),
-      body: DefaultTabController(
-        length: 3,
-        child: Column(
-          children: [
-            Material(
-              color: Colors.transparent,
-              child: SizedBox(
-                height: 80,
-                child: TabBar(
-                  tabs: [
-                    _buildModernTab(
-                      icon: Icons.play_arrow_rounded,
-                      label: 'Play',
-                      index: 0,
-                    ),
-                    _buildModernTab(
-                      icon: Icons.access_time_rounded,
-                      label: 'History',
-                      index: 1,
-                    ),
-                    _buildModernTab(
-                      icon: Icons.collections_rounded,
-                      label: 'Library',
-                      index: 2,
-                    ),
-                  ],
-                  indicatorColor: Colors.transparent,
-                  labelColor: const Color(0xFF00D4FF),
-                  unselectedLabelColor: Colors.grey[700],
-                  dividerColor: Colors.grey[800],
-                  dividerHeight: 0.5,
-                ),
-              ),
-            ),
-            Expanded(
-              child: TabBarView(
-                children: [
-                  // Play Now Tab
-                  _buildPlayNowTab(context),
-                  
-                  // Watch History Tab
-                  _buildHistoryTab(context),
-                  
-                  // Downloads Tab
-                  _buildDownloadsTab(context),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildModernTab({
-    required IconData icon,
-    required String label,
-    required int index,
-  }) {
-    return Builder(
-      builder: (context) {
-        final isSelected = DefaultTabController.of(context).index == index;
-        return Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                gradient: isSelected
-                    ? const LinearGradient(
-                        colors: [Color(0xFF00D4FF), Color(0xFF0099CC)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      )
-                    : null,
-                color: isSelected ? null : Colors.grey[900],
-                border: Border.all(
-                  color: isSelected ? const Color(0xFF00D4FF) : Colors.grey[800]!,
-                  width: isSelected ? 2 : 1,
-                ),
-                boxShadow: isSelected
-                    ? [
-                        BoxShadow(
-                          color: const Color(0xFF00D4FF).withOpacity(0.4),
-                          blurRadius: 16,
-                          offset: const Offset(0, 6),
-                        ),
-                      ]
-                    : null,
-              ),
-              child: Icon(
-                icon,
-                color: isSelected ? Colors.white : Colors.grey[600],
-                size: 24,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: isSelected ? const Color(0xFF00D4FF) : Colors.grey[600],
-                letterSpacing: 0.3,
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildPlayNowTab(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      backgroundColor: const Color(0xFFFAFAFC),
+      appBar: _buildAppBar(),
+      body: Column(
         children: [
-          // Greeting Section
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Welcome back!',
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF1A1A1A),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Stream or download your favorite videos',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.grey[600],
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
+          _buildTabBar(),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              physics: const BouncingScrollPhysics(),
+              children: [
+                _buildPlayTab(),
+                _buildHistoryTab(),
+                _buildLibraryTab(),
+              ],
+            ),
           ),
-          const SizedBox(height: 32),
+        ],
+      ),
+    );
+  }
 
-          // URL Input Card
+  PreferredSizeWidget _buildAppBar() {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobileSmall = screenWidth < 360;
+    final isTablet = screenWidth > 600;
+    
+    // Responsive sizes
+    final toolbarHeight = isMobileSmall ? 60.0 : isTablet ? 80.0 : 70.0;
+    final iconSize = isMobileSmall ? 40.0 : isTablet ? 56.0 : 48.0;
+    final titleFontSize = isMobileSmall ? 24.0 : isTablet ? 36.0 : 32.0;
+    final iconInnerSize = isMobileSmall ? 22.0 : isTablet ? 30.0 : 26.0;
+    final spacing = isMobileSmall ? 12.0 : isTablet ? 24.0 : 20.0;
+    
+    return AppBar(
+      backgroundColor: Colors.white,
+      elevation: 0,
+      centerTitle: false,
+      titleSpacing: 12,
+      toolbarHeight: toolbarHeight,
+      title: Row(
+        children: [
           Container(
-            padding: const EdgeInsets.all(16),
+            width: iconSize,
+            height: iconSize,
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
+              gradient: const LinearGradient(
+                colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(12),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.06),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
+                  color: const Color(0xFF6366F1).withOpacity(0.25),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
                 ),
               ],
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Paste Video URL',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.grey[700],
-                    letterSpacing: 0.5,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _urlController,
-                  decoration: InputDecoration(
-                    hintText: 'https://example.com/video.mp4',
-                    hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(color: Colors.grey[200]!),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(color: Colors.grey[200]!),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: Color(0xFF6B5FFF), width: 2),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                    prefixIcon: const Padding(
-                      padding: EdgeInsets.only(left: 12, right: 8),
-                      child: Icon(Icons.link, color: Color(0xFF6B5FFF), size: 20),
-                    ),
-                    prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                    suffixIcon: _urlController.text.isNotEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: IconButton(
-                              icon: const Icon(Icons.clear_rounded, color: Colors.grey),
-                              onPressed: () {
-                                _urlController.clear();
-                                setState(() {});
-                              },
-                              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                            ),
-                          )
-                        : null,
-                  ),
-                  onChanged: (_) => setState(() {}),
-                ),
-              ],
+            child: Icon(
+              Icons.play_circle_filled_rounded,
+              color: Colors.white,
+              size: iconInnerSize,
             ),
           ),
-          const SizedBox(height: 16),
-
-          // Action Buttons
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF6B5FFF), Color(0xFF8B7FFF)],
-                    ),
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF6B5FFF).withOpacity(0.3),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: _playFromUrl,
-                      borderRadius: BorderRadius.circular(12),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: const [
-                            Icon(Icons.play_arrow_rounded, color: Colors.white),
-                            SizedBox(width: 8),
-                            Text(
-                              'Play Now',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 15,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Container(
-                decoration: BoxDecoration(
+          SizedBox(width: spacing),
+          Flexible(
+            child: ShaderMask(
+              shaderCallback: (bounds) => const LinearGradient(
+                colors: [
+                  Color(0xFF6366F1),
+                  Color(0xFF8B5CF6),
+                ],
+              ).createShader(bounds),
+              child: Text(
+                'Zero Player',
+                style: GoogleFonts.bagelFatOne(
+                  fontSize: titleFontSize,
+                  fontWeight: FontWeight.w800,
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF6B5FFF), width: 1.5),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.05),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
+                  letterSpacing: -0.8,
+                  shadows: [
+                    Shadow(
+                      blurRadius: 12,
+                      color: const Color(0xFF6366F1).withOpacity(0.35),
+                      offset: const Offset(0, 3),
                     ),
                   ],
                 ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (context) => const DownloadScreen(),
-                        ),
-                      );
-                    },
-                    borderRadius: BorderRadius.circular(12),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                      child: Icon(Icons.download_rounded, 
-                        color: const Color(0xFF6B5FFF),
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                ),
               ),
-            ],
-          ),
-          const SizedBox(height: 32),
-
-          // Features Section
-          Text(
-            'Quick Features',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: const Color(0xFF1A1A1A),
             ),
           ),
-          const SizedBox(height: 12),
+        ],
+      ),
+      foregroundColor: const Color(0xFF1A1A1A),
+      surfaceTintColor: Colors.transparent,
+    );
+  }
 
-          // Feature Cards
-          _buildFeatureCard(
-            icon: Icons.stream_rounded,
-            title: 'Stream Instantly',
-            subtitle: 'Play videos directly without downloading',
+  Widget _buildTabBar() {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobileSmall = screenWidth < 360;
+    final padding = isMobileSmall ? 8.0 : 16.0;
+    final verticalPadding = isMobileSmall ? 8.0 : 12.0;
+    final labelSize = isMobileSmall ? 12.0 : 14.0;
+    final iconSize = isMobileSmall ? 18.0 : 20.0;
+    
+    return Container(
+      color: Colors.white,
+      padding: EdgeInsets.symmetric(horizontal: padding, vertical: verticalPadding),
+      child: TabBar(
+        controller: _tabController,
+        isScrollable: false,
+        physics: const NeverScrollableScrollPhysics(),
+        labelColor: const Color(0xFF6366F1),
+        unselectedLabelColor: Colors.grey[400],
+        indicatorColor: const Color(0xFF6366F1),
+        indicatorWeight: 3,
+        labelStyle: TextStyle(
+          fontSize: labelSize,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+        ),
+        unselectedLabelStyle: TextStyle(
+          fontSize: labelSize,
+          fontWeight: FontWeight.w500,
+          letterSpacing: 0.2,
+        ),
+        dividerColor: Colors.transparent,
+        tabs: [
+          Tab(
+            text: 'Stream',
+            icon: Icon(Icons.play_arrow_rounded, size: iconSize),
+            iconMargin: const EdgeInsets.only(bottom: 4),
           ),
-          const SizedBox(height: 10),
-          _buildFeatureCard(
-            icon: Icons.save_alt_rounded,
-            title: 'Download & Save',
-            subtitle: 'Watch offline whenever you want',
+          Tab(
+            text: 'History',
+            icon: Icon(Icons.history_rounded, size: iconSize),
+            iconMargin: const EdgeInsets.only(bottom: 4),
           ),
-          const SizedBox(height: 10),
-          _buildFeatureCard(
-            icon: Icons.history_rounded,
-            title: 'Keep History',
-            subtitle: 'Resume from where you left off',
+          Tab(
+            text: 'Library',
+            icon: Icon(Icons.library_books_rounded, size: iconSize),
+            iconMargin: const EdgeInsets.only(bottom: 4),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildFeatureCard({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-  }) {
+  Widget _buildPlayTab() {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobileSmall = screenWidth < 360;
+    final padding = isMobileSmall ? 12.0 : 20.0;
+    final spacing = isMobileSmall ? 12.0 : 20.0;
+    
+    return FadeTransition(
+      opacity: _fadeAnimation,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.symmetric(horizontal: padding, vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Welcome Banner
+            _buildWelcomeBanner(),
+            SizedBox(height: spacing),
+
+            // Quick Play Section
+            _buildQuickPlaySection(),
+            SizedBox(height: spacing),
+
+            // Featured Actions
+            _buildFeaturedActions(),
+            SizedBox(height: spacing),
+
+            // Recent Videos
+            _buildRecentVideos(),
+            SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWelcomeBanner() {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobileSmall = screenWidth < 360;
+    final iconSize = isMobileSmall ? 36.0 : 40.0;
+    final iconInnerSize = isMobileSmall ? 18.0 : 22.0;
+    final padding = isMobileSmall ? 12.0 : 16.0;
+    final greetingSize = isMobileSmall ? 14.0 : 16.0;
+    final subtitleSize = isMobileSmall ? 11.0 : 12.0;
+    
+    final hour = DateTime.now().hour;
+    final greeting = hour < 12
+        ? 'Good Morning'
+        : hour < 17
+            ? 'Good Afternoon'
+            : 'Good Evening';
+
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: EdgeInsets.all(padding),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey[200]!),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        gradient: LinearGradient(
+          colors: [
+            const Color(0xFF6366F1).withOpacity(0.1),
+            const Color(0xFF8B5CF6).withOpacity(0.1),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFF6366F1).withOpacity(0.2),
+          width: 1,
+        ),
       ),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(10),
+            width: iconSize,
+            height: iconSize,
             decoration: BoxDecoration(
-              color: const Color(0xFF6B5FFF).withOpacity(0.1),
+              color: const Color(0xFF6366F1).withOpacity(0.15),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(icon, color: const Color(0xFF6B5FFF), size: 22),
+            child: Icon(
+              Icons.waving_hand_rounded,
+              color: const Color(0xFF6366F1),
+              size: iconInnerSize,
+            ),
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: isMobileSmall ? 8 : 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF1A1A1A),
+                  greeting,
+                  style: TextStyle(
+                    fontSize: greetingSize,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF1A1A1A),
+                    letterSpacing: -0.2,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  subtitle,
+                  'Stream unlimited videos',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: subtitleSize,
                     color: Colors.grey[600],
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
               ],
@@ -517,626 +504,267 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildLibraryTab(BuildContext context) {
-    return Consumer<DownloadManagerProvider>(
-      builder: (context, downloadManager, _) {
-        if (downloadManager.downloadedVideos.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.download_done,
-                  size: 64,
-                  color: Colors.grey[400],
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'No Downloaded Videos',
-                  style: TextStyle(
-                    fontSize: 18,
-                    color: Colors.grey[600],
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-
-        return ListView.builder(
-          itemCount: downloadManager.downloadedVideos.length,
-          itemBuilder: (context, index) {
-            final video = downloadManager.downloadedVideos[index];
-            return ListTile(
-              leading: const Icon(Icons.video_file),
-              title: Text(video.name),
-              subtitle: Text(
-                '${(video.fileSize / 1024 / 1024).toStringAsFixed(2)} MB',
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.play_arrow),
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (context) => PlayerScreen(
-                            url: video.filePath,
-                            isLocalFile: true,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete, color: Colors.red),
-                    onPressed: () {
-                      downloadManager.deleteVideo(video);
-                    },
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+  Widget _buildQuickPlaySection() {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobileSmall = screenWidth < 360;
+    final titleSize = isMobileSmall ? 14.0 : 16.0;
+    final spacing = isMobileSmall ? 8.0 : 12.0;
+    
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Play from URL',
+          style: TextStyle(
+            fontSize: titleSize,
+            fontWeight: FontWeight.w600,
+            color: const Color(0xFF1A1A1A),
+            letterSpacing: -0.3,
+          ),
+        ),
+        SizedBox(height: spacing),
+        _buildActionCard(
+          icon: Icons.link_rounded,
+          title: 'Paste URL',
+          subtitle: 'From network',
+          color: const Color(0xFF6366F1),
+          onTap: _showPasteUrlDialog,
+        ),
+      ],
     );
   }
 
-  Widget _buildHistoryTab(BuildContext context) {
+  Widget _buildFeaturedActions() {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobileSmall = screenWidth < 360;
+    final titleSize = isMobileSmall ? 14.0 : 16.0;
+    final spacing = isMobileSmall ? 8.0 : 12.0;
+    
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Download from URL',
+          style: TextStyle(
+            fontSize: titleSize,
+            fontWeight: FontWeight.w600,
+            color: const Color(0xFF1A1A1A),
+            letterSpacing: -0.3,
+          ),
+        ),
+        SizedBox(height: spacing),
+        _buildActionCard(
+          icon: Icons.download_rounded,
+          title: 'Download',
+          subtitle: 'Offline viewing',
+          color: const Color(0xFF10B981),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const DownloadScreen()),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActionCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobileSmall = screenWidth < 360;
+    final iconSize = isMobileSmall ? 44.0 : 52.0;
+    final iconInnerSize = isMobileSmall ? 24.0 : 28.0;
+    final horizontalPadding = isMobileSmall ? 12.0 : 18.0;
+    final verticalPadding = isMobileSmall ? 12.0 : 16.0;
+    final spacing = isMobileSmall ? 12.0 : 18.0;
+    final titleSize = isMobileSmall ? 14.0 : 16.0;
+    final subtitleSize = isMobileSmall ? 12.0 : 13.0;
+    final arrowSize = isMobileSmall ? 18.0 : 20.0;
+    
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: verticalPadding),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.06),
+              blurRadius: 12,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: iconSize,
+              height: iconSize,
+              decoration: BoxDecoration(
+                color: color.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(
+                icon,
+                color: color,
+                size: iconInnerSize,
+              ),
+            ),
+            SizedBox(width: spacing),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: titleSize,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF1A1A1A),
+                      letterSpacing: -0.2,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontSize: subtitleSize,
+                      color: Colors.grey[500],
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.arrow_forward_rounded,
+              color: color,
+              size: arrowSize,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRecentVideos() {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobileSmall = screenWidth < 360;
+    final titleSize = isMobileSmall ? 14.0 : 16.0;
+    final spacing = isMobileSmall ? 8.0 : 12.0;
+    
     return Consumer<WatchHistoryProvider>(
       builder: (context, historyProvider, _) {
-        final history = historyProvider.recentHistory;
+        final videos = historyProvider.history.take(5).toList();
 
-        if (history.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF6B5FFF).withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: const Icon(
-                    Icons.history_rounded,
-                    size: 56,
-                    color: Color(0xFF6B5FFF),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                const Text(
-                  'No Watch History Yet',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF1A1A1A),
-                  ),
-                ),
-                const SizedBox(height: 8),
                 Text(
-                  'Videos you watch will appear here',
+                  'Recently Watched',
                   style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.grey[600],
+                    fontSize: titleSize,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFF1A1A1A),
+                    letterSpacing: -0.3,
                   ),
                 ),
+                if (videos.isNotEmpty)
+                  TextButton(
+                    onPressed: () => _tabController.animateTo(1),
+                    child: const Text('See All'),
+                  ),
               ],
             ),
-          );
-        }
-
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: history.length,
-          itemBuilder: (context, index) {
-            final item = history[index];
-            return Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => PlayerScreen(
-                        url: item.url,
-                        videoTitle: item.title,
-                      ),
+            SizedBox(height: spacing),
+            if (videos.isEmpty)
+              Container(
+                height: 80,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.06),
+                      blurRadius: 12,
+                      offset: const Offset(0, 3),
                     ),
-                  );
-                },
-                borderRadius: BorderRadius.circular(14),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
+                  ],
+                ),
+                child: Center(
+                  child: Text(
+                    'No watched videos yet',
+                    style: TextStyle(
+                      color: Colors.grey[400],
+                      fontWeight: FontWeight.w500,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              )
+            else
+              ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: videos.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  final video = videos[index];
+                  return Container(
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: Colors.grey[200]!),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.04),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
+                          color: Colors.black.withOpacity(0.06),
+                          blurRadius: 12,
+                          offset: const Offset(0, 3),
                         ),
                       ],
                     ),
                     child: Row(
                       children: [
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF6B5FFF).withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(
-                            Icons.play_circle_outline,
-                            color: Color(0xFF6B5FFF),
-                            size: 22,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                item.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF1A1A1A),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  Icon(Icons.visibility, size: 12, color: Colors.grey[500]),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '${item.viewCount} views',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Colors.grey[600],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Icon(Icons.access_time, size: 12, color: Colors.grey[500]),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    item.watchedAt.toString().split('.')[0],
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Colors.grey[600],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        PopupMenuButton(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              child: Row(
-                                children: const [
-                                  Icon(Icons.play_arrow, size: 18),
-                                  SizedBox(width: 12),
-                                  Text('Play Again'),
-                                ],
-                              ),
-                              onTap: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (context) => PlayerScreen(
-                                      url: item.url,
-                                      videoTitle: item.title,
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                            PopupMenuItem(
-                              child: Row(
-                                children: const [
-                                  Icon(Icons.delete_outline, size: 18, color: Colors.red),
-                                  SizedBox(width: 12),
-                                  Text('Remove'),
-                                ],
-                              ),
-                              onTap: () {
-                                historyProvider.removeFromHistory(item);
-                              },
-                            ),
-                          ],
-                          icon: const Icon(Icons.more_vert_rounded, color: Colors.grey),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Widget _buildDownloadsTab(BuildContext context) {
-    return Consumer<DownloadManagerProvider>(
-      builder: (context, downloadManager, _) {
-        final active = downloadManager.activeDownloads;
-        final completed = downloadManager.downloadedVideos;
-        final hasActiveDownloads = active.isNotEmpty;
-        final hasCompletedDownloads = completed.isNotEmpty;
-
-        if (!hasActiveDownloads && !hasCompletedDownloads) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF6B5FFF).withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: const Icon(
-                    Icons.cloud_download_outlined,
-                    size: 56,
-                    color: Color(0xFF6B5FFF),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                const Text(
-                  'No Downloads Yet',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF1A1A1A),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Start downloading your favorite videos',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.grey[600],
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF6B5FFF), Color(0xFF8B7FFF)],
-                    ),
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF6B5FFF).withOpacity(0.3),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => const DownloadScreen(),
-                          ),
-                        );
-                      },
-                      borderRadius: BorderRadius.circular(12),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 32, vertical: 12),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: const [
-                            Icon(Icons.download_rounded, color: Colors.white),
-                            SizedBox(width: 8),
-                            Text(
-                              'Start Downloading',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 15,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-
-        return SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Active Downloads Section
-              if (hasActiveDownloads) ...[
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Row(
-                    children: [
-                      Icon(Icons.download_rounded, 
-                        color: const Color(0xFF6B5FFF),
-                        size: 20,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Downloading (${active.length})',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF1A1A1A),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                ListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: active.length,
-                  itemBuilder: (context, index) {
-                    final download = active[index];
-                    final isPaused = downloadManager.isDownloadPaused(download.id);
-
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Colors.grey[200]!),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.04),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: Color(isPaused ? 0xFFFFA500 : 0xFF6B5FFF).withOpacity(0.1),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Icon(
-                                  Icons.download_rounded,
-                                  color: Color(isPaused ? 0xFFFFA500 : 0xFF6B5FFF),
-                                  size: 18,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      download.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 14,
-                                        color: Color(0xFF1A1A1A),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${(download.bytesReceived ~/ 1024 ~/ 1024)} / ${(download.totalBytes ~/ 1024 ~/ 1024)} MB',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.grey[600],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: Color(isPaused ? 0xFFFFA500 : 0xFF6B5FFF).withOpacity(0.15),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  isPaused ? 'Paused' : 'Active',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(isPaused ? 0xFFFFA500 : 0xFF6B5FFF),
+                          child: GestureDetector(
+                            onTap: () {
+                              // Play video directly
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => PlayerScreen(
+                                    url: video.url,
+                                    videoTitle: video.title,
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: LinearProgressIndicator(
-                              value: download.progress / 100,
-                              minHeight: 8,
-                              backgroundColor: Colors.grey[200],
-                              valueColor: AlwaysStoppedAnimation(
-                                isPaused ? const Color(0xFFFFA500) : const Color(0xFF6B5FFF),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                '${download.progress.toStringAsFixed(0)}%',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF6B5FFF),
-                                ),
-                              ),
-                              Row(
-                                children: [
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF6B5FFF).withOpacity(0.1),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Material(
-                                      color: Colors.transparent,
-                                      child: InkWell(
-                                        onTap: () {
-                                          if (isPaused) {
-                                            downloadManager.resumeDownload(download.id);
-                                          } else {
-                                            downloadManager.pauseDownload(download.id);
-                                          }
-                                        },
-                                        borderRadius: BorderRadius.circular(8),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                          child: Icon(
-                                            isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                                            size: 16,
-                                            color: const Color(0xFF6B5FFF),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFF6B6B).withOpacity(0.1),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Material(
-                                      color: Colors.transparent,
-                                      child: InkWell(
-                                        onTap: () {
-                                          downloadManager.cancelDownload(download.id);
-                                        },
-                                        borderRadius: BorderRadius.circular(8),
-                                        child: const Padding(
-                                          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                          child: Icon(
-                                            Icons.close_rounded,
-                                            size: 16,
-                                            color: Color(0xFFFF6B6B),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: 24),
-              ],
-
-              // Completed Downloads Section
-              if (hasCompletedDownloads) ...[
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Row(
-                    children: [
-                      Icon(Icons.folder_open_rounded,
-                        color: const Color(0xFF6B5FFF),
-                        size: 20,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Library (${completed.length})',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF1A1A1A),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                ListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: completed.length,
-                  itemBuilder: (context, index) {
-                    final video = completed[index];
-
-                    return Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => PlayerScreen(
-                                url: video.filePath,
-                                isLocalFile: true,
-                                videoTitle: video.name,
-                              ),
-                            ),
-                          );
-                        },
-                        borderRadius: BorderRadius.circular(14),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: Colors.grey[200]!),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.04),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
+                              );
+                            },
                             child: Row(
                               children: [
                                 Container(
-                                  padding: const EdgeInsets.all(10),
+                                  width: 50,
+                                  height: 50,
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFF6B5FFF).withOpacity(0.1),
+                                    gradient: LinearGradient(
+                                      colors: [
+                                        const Color(0xFF6366F1).withOpacity(0.2),
+                                        const Color(0xFF8B5CF6).withOpacity(0.2),
+                                      ],
+                                    ),
                                     borderRadius: BorderRadius.circular(10),
                                   ),
                                   child: const Icon(
-                                    Icons.video_file_rounded,
-                                    color: Color(0xFF6B5FFF),
-                                    size: 22,
+                                    Icons.play_circle_outline_rounded,
+                                    color: Color(0xFF6366F1),
+                                    size: 24,
                                   ),
                                 ),
                                 const SizedBox(width: 12),
@@ -1145,80 +773,308 @@ class _HomeScreenState extends State<HomeScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        video.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                        video.title,
                                         style: const TextStyle(
                                           fontSize: 14,
                                           fontWeight: FontWeight.w600,
                                           color: Color(0xFF1A1A1A),
+                                          letterSpacing: -0.2,
                                         ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
-                                      const SizedBox(height: 4),
+                                      const SizedBox(height: 2),
                                       Text(
-                                        '${(video.fileSize / 1024 / 1024).toStringAsFixed(2)} MB',
+                                        '${_formatDuration(video.watchedDuration)} / ${_formatDuration(video.totalDuration)}',
                                         style: TextStyle(
                                           fontSize: 12,
-                                          color: Colors.grey[600],
+                                          color: Colors.grey[500],
+                                          fontWeight: FontWeight.w500,
                                         ),
                                       ),
                                     ],
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                PopupMenuButton(
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  itemBuilder: (context) => [
-                                    PopupMenuItem(
-                                      child: Row(
-                                        children: const [
-                                          Icon(Icons.play_arrow, size: 18),
-                                          SizedBox(width: 12),
-                                          Text('Play'),
-                                        ],
-                                      ),
-                                      onTap: () {
-                                        Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (context) => PlayerScreen(
-                                              url: video.filePath,
-                                              isLocalFile: true,
-                                              videoTitle: video.name,
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    PopupMenuItem(
-                                      child: Row(
-                                        children: const [
-                                          Icon(Icons.delete_outline, size: 18, color: Colors.red),
-                                          SizedBox(width: 12),
-                                          Text('Delete'),
-                                        ],
-                                      ),
-                                      onTap: () {
-                                        downloadManager.deleteVideo(video);
-                                      },
-                                    ),
-                                  ],
-                                  icon: const Icon(Icons.more_vert_rounded, color: Colors.grey),
-                                ),
                               ],
                             ),
                           ),
                         ),
-                      ),
-                    );
-                  },
-                ),
-              ],
-            ],
-          ),
+                        GestureDetector(
+                          onTap: () {
+                            _showDeleteConfirmationDialog(context, video);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 8.0),
+                            child: Icon(
+                              Icons.delete_rounded,
+                              color: Colors.red.shade400,
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+          ],
         );
       },
     );
   }
+
+  Widget _buildHistoryTab() {
+    return Consumer<WatchHistoryProvider>(
+      builder: (context, historyProvider, _) {
+        final videos = historyProvider.history;
+
+        return videos.isEmpty
+            ? Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 80,
+                      height: 80,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF6366F1).withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Icon(
+                        Icons.history_rounded,
+                        color: Color(0xFF6366F1),
+                        size: 40,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'No watch history',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey[400],
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : ListView.builder(
+                padding: const EdgeInsets.all(20),
+                itemCount: videos.length,
+                itemBuilder: (context, index) {
+                  final video = videos[index];
+                  return GestureDetector(
+                    onTap: () {
+                      // Play video directly
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PlayerScreen(
+                            url: video.url,
+                            videoTitle: video.title,
+                          ),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.06),
+                            blurRadius: 12,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 50,
+                            height: 50,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  const Color(0xFF6366F1).withOpacity(0.2),
+                                  const Color(0xFF8B5CF6).withOpacity(0.2),
+                                ],
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.play_circle_outline_rounded,
+                              color: Color(0xFF6366F1),
+                              size: 24,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  video.title,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF1A1A1A),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${_formatDuration(video.watchedDuration)} / ${_formatDuration(video.totalDuration)}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey[500],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () => _showDeleteConfirmationDialog(context, video),
+                            child: Icon(
+                              Icons.delete_rounded,
+                              color: Colors.red.shade400,
+                              size: 20,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+      },
+    );
+  }
+
+  Widget _buildLibraryTab() {
+    return Consumer<DownloadManagerProvider>(
+      builder: (context, downloadManager, _) {
+        final videos = downloadManager.downloadedVideos;
+
+        return videos.isEmpty
+            ? Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 80,
+                      height: 80,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Icon(
+                        Icons.library_books_rounded,
+                        color: Color(0xFF10B981),
+                        size: 40,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'No downloaded videos',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey[400],
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : ListView.builder(
+                padding: const EdgeInsets.all(20),
+                itemCount: videos.length,
+                itemBuilder: (context, index) {
+                  final video = videos[index];
+                  return GestureDetector(
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PlayerScreen(
+                            url: video.filePath,
+                            isLocalFile: true,
+                            videoTitle: video.name,
+                          ),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.06),
+                            blurRadius: 12,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 50,
+                            height: 50,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF10B981).withOpacity(0.15),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.download_done_rounded,
+                              color: Color(0xFF10B981),
+                              size: 24,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  video.name,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF1A1A1A),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${(video.fileSize / 1024 / 1024).toStringAsFixed(2)} MB',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey[500],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: Colors.grey[300],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+      },
+    );
+  }
 }
+
+
