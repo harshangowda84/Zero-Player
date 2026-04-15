@@ -22,29 +22,395 @@ class DownloadScreen extends StatefulWidget {
 class _DownloadScreenState extends State<DownloadScreen>
     with SingleTickerProviderStateMixin {
   final TextEditingController _urlController = TextEditingController();
-  final TextEditingController _nameController = TextEditingController();
+  String _extractedFileName = '';
   bool _isDownloading = false;
   late TabController _tabController;
+
+  /// Extract filename from URL without domain and extension
+  /// Example: https://example.com/videos/my-video.mp4 → my-video
+  /// Only extracts the actual filename, removes domain parts
+  String _extractFileNameFromUrl(String url) {
+    try {
+      url = url.trim();
+      if (url.isEmpty) return '';
+      
+      // Remove query parameters and fragments first
+      if (url.contains('?')) {
+        url = url.substring(0, url.indexOf('?'));
+      }
+      if (url.contains('#')) {
+        url = url.substring(0, url.indexOf('#'));
+      }
+      
+      // Parse the URI
+      Uri uri;
+      try {
+        uri = Uri.parse(url);
+      } catch (e) {
+        debugPrint('Failed to parse URL: $e');
+        return '';
+      }
+      
+      String path = uri.path;
+      
+      // If no path, return empty
+      if (path.isEmpty || path == '/') {
+        debugPrint('No path found in URL');
+        return '';
+      }
+      
+      // Split path by forward slash and filter empty segments
+      final segments = path.split('/').where((s) => s.isNotEmpty).toList();
+      if (segments.isEmpty) return '';
+      
+      // Get the LAST segment only (this is the actual filename)
+      String fileName = segments.last;
+      
+      // Remove URL encoding (%20 = space, %2D = dash, etc.)
+      fileName = Uri.decodeComponent(fileName);
+      
+      // Remove file extensions (.mp4, .mkv, .mov, .flv, .avi, etc.)
+      final extensionIndex = fileName.lastIndexOf('.');
+      if (extensionIndex > 0 && extensionIndex < fileName.length - 1) {
+        fileName = fileName.substring(0, extensionIndex);
+      }
+      
+      // Remove domain-like patterns (www., domain names with dots)
+      // Remove anything that looks like a domain (contains dots and lowercase)
+      fileName = fileName.replaceAll(RegExp(r'www\d*\.'), '');
+      
+      // Remove patterns like "site.com_" or similar domain artifacts
+      fileName = fileName.replaceAll(RegExp(r'^[a-zA-Z0-9.-]+[_-]'), '');
+      
+      // Replace spaces, underscores, and dots with hyphens for consistency
+      fileName = fileName.replaceAll(RegExp(r'[\s_\.]+'), '-');
+      
+      // Remove invalid filename characters, keep only alphanumeric and hyphens
+      fileName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9-]'), '');
+      
+      // Clean up multiple consecutive hyphens
+      fileName = fileName.replaceAll(RegExp(r'-{2,}'), '-');
+      
+      // Trim hyphens from start and end
+      fileName = fileName.replaceAll(RegExp(r'^-+|-+$'), '');
+      
+      return fileName.isNotEmpty ? fileName : '';
+    } catch (e) {
+      debugPrint('❌ Error extracting filename: $e');
+      return '';
+    }
+  }
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 2, vsync: this);
+    
+    // Listen to URL changes and auto-extract filename
+    _urlController.addListener(() {
+      final extractedName = _extractFileNameFromUrl(_urlController.text);
+      setState(() {
+        _extractedFileName = extractedName;
+      });
+      debugPrint('📝 Extracted filename: $_extractedFileName');
+    });
+    
     // Pre-populate fields if initial values provided
     if (widget.initialUrl != null) {
       _urlController.text = widget.initialUrl!;
-    }
-    if (widget.initialName != null) {
-      _nameController.text = widget.initialName!;
     }
   }
 
   @override
   void dispose() {
     _urlController.dispose();
-    _nameController.dispose();
     _tabController.dispose();
     super.dispose();
+  }
+
+  /// Open dialog to edit the extracted filename
+  void _editFileName() {
+    final editingController = TextEditingController(text: _extractedFileName);
+    
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Edit Filename'),
+        content: TextField(
+          controller: editingController,
+          decoration: InputDecoration(
+            labelText: 'Filename (without .mp4)',
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+            hintText: 'Enter filename',
+          ),
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () {
+              setState(() {
+                _extractedFileName = editingController.text.trim()
+                    .replaceAll(RegExp(r'[^a-zA-Z0-9-]'), '')
+                    .replaceAll(RegExp(r'-{2,}'), '-')
+                    .replaceAll(RegExp(r'^-+|-+$'), '');
+              });
+              editingController.dispose();
+              Navigator.pop(context);
+              debugPrint('📝 Filename edited to: $_extractedFileName');
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Show a beautiful download started dialog
+  void _showDownloadStartedDialog(String fileName) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        backgroundColor: Colors.white,
+        contentPadding: const EdgeInsets.all(32),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Green checkmark circle - lighter background
+            Container(
+              width: 80,
+              height: 80,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE8F8F5),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.check_circle,
+                size: 50,
+                color: Color(0xFF1ABC9C),
+              ),
+            ),
+            const SizedBox(height: 24),
+            
+            // Title
+            const Text(
+              'Download Started',
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF1A1A1A),
+                letterSpacing: 0.3,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            
+            // Show just the filename
+            Text(
+              fileName,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: Colors.grey[700],
+              ),
+              textAlign: TextAlign.center,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 24),
+            
+            // OK Button
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(context),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1ABC9C),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  elevation: 0,
+                ),
+                child: const Text(
+                  'OK',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Show cancel confirmation dialog
+  void _showCancelConfirmationDialog(
+    BuildContext context,
+    ActiveDownload download,
+    DownloadManagerProvider downloadManager,
+  ) {
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        backgroundColor: Colors.white,
+        contentPadding: const EdgeInsets.all(32),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Title
+            const Text(
+              'Cancel Download?',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF1A1A1A),
+                letterSpacing: 0.3,
+              ),
+            ),
+            const SizedBox(height: 20),
+            
+            // Confirmation message with filename
+            RichText(
+              text: TextSpan(
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.grey[700],
+                  height: 1.5,
+                ),
+                children: [
+                  const TextSpan(
+                    text: 'Are you sure you want to cancel the download of "',
+                  ),
+                  TextSpan(
+                    text: download.name,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey[800],
+                    ),
+                  ),
+                  const TextSpan(
+                    text: '"?',
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            
+            // Warning text
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.red.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: Colors.red.withOpacity(0.2),
+                  width: 1,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.info_outline,
+                    color: Colors.red[600],
+                    size: 18,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'The partially downloaded file will be deleted.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.red[700],
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 28),
+            
+            // Buttons
+            Row(
+              children: [
+                // No Button
+                Expanded(
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    child: const Text(
+                      'No',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF6B5FFF),
+                        letterSpacing: 0.3,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                
+                // Yes, Cancel Button
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      downloadManager.cancelDownload(download.id);
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      elevation: 0,
+                    ),
+                    child: const Text(
+                      'Yes, Cancel',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                        letterSpacing: 0.3,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _startDownload(DownloadManagerProvider downloadManager) {
@@ -58,7 +424,9 @@ class _DownloadScreenState extends State<DownloadScreen>
     }
 
     final url = _urlController.text.trim();
-    final name = _nameController.text.trim();
+    final name = _extractedFileName.trim();
+
+    debugPrint('🔵 Download request - URL: $url, Name: $name');
 
     if (url.isEmpty) {
       AppAlerts.showError(
@@ -71,7 +439,7 @@ class _DownloadScreenState extends State<DownloadScreen>
     if (name.isEmpty) {
       AppAlerts.showError(
         context,
-        message: 'Please enter a file name for the video',
+        message: 'Could not extract filename from URL. Please ensure URL has a valid filename.',
       );
       return;
     }
@@ -86,18 +454,15 @@ class _DownloadScreenState extends State<DownloadScreen>
 
     // Clear input fields immediately
     _urlController.clear();
-    _nameController.clear();
 
-    AppAlerts.showInfo(
-      context,
-      message: 'Starting download: $fileName',
-    );
+    // Show Download Started dialog
+    _showDownloadStartedDialog(fileName);
 
     downloadManager.downloadVideo(
       url: url,
       fileName: fileName,
       onProgress: (progress) {
-        debugPrint('Download progress: ${progress.toStringAsFixed(2)}%');
+        debugPrint('📊 Download progress: ${progress.toStringAsFixed(2)}%');
       },
     ).then((filePath) {
       if (!mounted) return;
@@ -108,9 +473,22 @@ class _DownloadScreenState extends State<DownloadScreen>
           message: '✓ Download completed successfully!',
         );
       } else {
-        AppAlerts.showError(
+        // Check the reason for download failure
+        final downloadId = url.hashCode.toString();
+        final reason = downloadManager.getCancellationReason(downloadId);
+        String message = 'Download failed';
+        
+        if (reason == 'user_cancelled') {
+          message = 'Download cancelled by user';
+        } else if (reason == 'network_error') {
+          message = 'Download failed due to network error. Please check your connection.';
+        } else if (reason == 'other_error') {
+          message = 'Download failed. Please try again.';
+        }
+        
+        AppAlerts.showWarning(
           context,
-          message: 'Download failed or was cancelled',
+          message: message,
         );
       }
 
@@ -172,11 +550,6 @@ class _DownloadScreenState extends State<DownloadScreen>
                     icon: Icon(Icons.downloading_rounded),
                     iconMargin: EdgeInsets.only(bottom: 6),
                   ),
-                  Tab(
-                    text: 'Library',
-                    icon: Icon(Icons.video_library_outlined),
-                    iconMargin: EdgeInsets.only(bottom: 6),
-                  ),
                 ],
               ),
             ],
@@ -194,9 +567,6 @@ class _DownloadScreenState extends State<DownloadScreen>
               
               // Tab 2: Active Downloads with animation
               _buildActiveDownloadsTab(downloadManager),
-              
-              // Tab 3: Completed Downloads (Library) with animation
-              _buildLibraryTab(downloadManager),
             ],
           );
         },
@@ -314,58 +684,102 @@ class _DownloadScreenState extends State<DownloadScreen>
           ),
           const SizedBox(height: 16),
 
-          // File Name Input
-          TextField(
-            controller: _nameController,
-            decoration: InputDecoration(
-              hintText: 'my-video',
-              labelText: 'File Name (without extension)',
-              labelStyle: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF6B5FFF),
-                letterSpacing: 0.1,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14.0),
-                borderSide: BorderSide(
-                  color: Colors.grey[300]!,
-                  width: 1.5,
+          // Display extracted filename
+          if (_extractedFileName.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.all(12.0),
+              decoration: BoxDecoration(
+                color: const Color(0xFF6B5FFF).withOpacity(0.1),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: const Color(0xFF6B5FFF).withOpacity(0.3),
+                  width: 1,
                 ),
               ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14.0),
-                borderSide: BorderSide(
-                  color: Colors.grey[300]!,
-                  width: 1.5,
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.check_circle_outline,
+                    color: Color(0xFF6B5FFF),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Filename detected',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF6B5FFF),
+                            letterSpacing: 0.1,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '$_extractedFileName.mp4',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF1A1A1A),
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  IconButton(
+                    onPressed: () => _editFileName(),
+                    icon: const Icon(
+                      Icons.edit_outlined,
+                      color: Color(0xFF6B5FFF),
+                      size: 20,
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 40,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (_urlController.text.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.all(12.0),
+              decoration: BoxDecoration(
+                color: Colors.orange.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: Colors.orange.withOpacity(0.3),
+                  width: 1,
                 ),
               ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14.0),
-                borderSide: const BorderSide(
-                  color: Color(0xFF6B5FFF),
-                  width: 2,
-                ),
-              ),
-              filled: true,
-              fillColor: Colors.grey[50],
-              prefixIcon: const Icon(
-                Icons.description_outlined,
-                color: Color(0xFF6B5FFF),
-                size: 22,
-              ),
-              suffixText: '.mp4',
-              suffixStyle: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: Colors.grey[600],
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 16,
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.warning_outlined,
+                    color: Colors.orange,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Could not extract filename. Check URL format.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.orange,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
           const SizedBox(height: 28),
 
           // Download Button with modern ripple effect
@@ -491,7 +905,6 @@ class _DownloadScreenState extends State<DownloadScreen>
       itemCount: activeDownloads.length,
       itemBuilder: (context, index) {
         final download = activeDownloads[index];
-        final isPaused = downloadManager.isDownloadPaused(download.id);
 
         return Card(
           margin: const EdgeInsets.symmetric(vertical: 8.0),
@@ -539,7 +952,7 @@ class _DownloadScreenState extends State<DownloadScreen>
                       ),
                     ),
                     Text(
-                      '${download.speedText} / ${(download.totalBytes ~/ 1024 ~/ 1024)} MB',
+                      '${(download.bytesReceived ~/ 1024 ~/ 1024)} MB / ${(download.totalBytes ~/ 1024 ~/ 1024)} MB',
                       style: TextStyle(
                         fontSize: 12,
                         color: Colors.grey[600],
@@ -549,50 +962,20 @@ class _DownloadScreenState extends State<DownloadScreen>
                 ),
                 const SizedBox(height: 16),
 
-                // Action Buttons
-                Row(
-                  children: [
-                    // Pause/Resume Button
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          if (isPaused) {
-                            downloadManager.resumeDownload(download.id);
-                          } else {
-                            downloadManager.pauseDownload(download.id);
-                          }
-                        },
-                        icon: Icon(
-                          isPaused ? Icons.play_arrow : Icons.pause,
-                        ),
-                        label: Text(isPaused ? 'Resume' : 'Pause'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: isPaused ? Colors.blue : Colors.orange,
-                          foregroundColor: Colors.white,
-                        ),
-                      ),
+                // Cancel Button Only
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      _showCancelConfirmationDialog(context, download, downloadManager);
+                    },
+                    icon: const Icon(Icons.cancel),
+                    label: const Text('Cancel'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red,
+                      foregroundColor: Colors.white,
                     ),
-                    const SizedBox(width: 12),
-
-                    // Cancel Button
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          downloadManager.cancelDownload(download.id);
-                          AppAlerts.showWarning(
-                            context,
-                            message: 'Download cancelled',
-                          );
-                        },
-                        icon: const Icon(Icons.cancel),
-                        label: const Text('Cancel'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.red,
-                          foregroundColor: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ],
             ),
@@ -603,114 +986,62 @@ class _DownloadScreenState extends State<DownloadScreen>
   }
 
   Widget _buildLibraryTab(DownloadManagerProvider downloadManager) {
-    final videos = downloadManager.downloadedVideos;
-
-    if (videos.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.video_library, size: 64, color: Colors.grey[400]),
-            const SizedBox(height: 16),
-            const Text(
-              'No downloaded videos yet',
-              style: TextStyle(fontSize: 16, color: Colors.grey),
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 100,
+            height: 100,
+            decoration: BoxDecoration(
+              color: const Color(0xFF6B5FFF).withOpacity(0.1),
+              borderRadius: BorderRadius.circular(24),
             ),
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: () {
-                _tabController.animateTo(0);
-              },
-              child: const Text('Download a Video'),
+            child: const Icon(
+              Icons.info_outline_rounded,
+              color: Color(0xFF6B5FFF),
+              size: 50,
             ),
-          ],
-        ),
-      );
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.all(12.0),
-      itemCount: videos.length,
-      itemBuilder: (context, index) {
-        final video = videos[index];
-
-        return Card(
-          margin: const EdgeInsets.symmetric(vertical: 8.0),
-          elevation: 3,
-          child: ListTile(
-            leading: const Icon(Icons.video_file, color: Colors.blue),
-            title: Text(
-              video.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text(
-              '${(video.fileSize / 1024 / 1024).toStringAsFixed(2)} MB • ${video.downloadedAt.toString().split('.')[0]}',
-              style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-            ),
-            trailing: PopupMenuButton(
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  child: const Text('Play'),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => PlayerScreen(
-                          url: video.filePath,
-                          isLocalFile: true,
-                          videoTitle: video.name,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-                PopupMenuItem(
-                  child: const Text('Delete'),
-                  onTap: () {
-                    showDialog(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: const Text('Delete Video?'),
-                        content: Text('Delete "${video.name}"?'),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text('Cancel'),
-                          ),
-                          TextButton(
-                            onPressed: () {
-                              downloadManager.deleteVideo(video);
-                              Navigator.pop(context);
-                              AppAlerts.showSuccess(
-                                context,
-                                message: 'Video deleted successfully',
-                              );
-                            },
-                            child: const Text('Delete'),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ],
-            ),
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => PlayerScreen(
-                    url: video.filePath,
-                    isLocalFile: true,
-                    videoTitle: video.name,
-                  ),
-                ),
-              );
-            },
           ),
-        );
-      },
+          const SizedBox(height: 24),
+          const Text(
+            'Library Moved',
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF1A1A1A),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Your downloaded videos are managed in the Home screen under the Library tab.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+              color: Colors.grey[600],
+              height: 1.6,
+            ),
+          ),
+          const SizedBox(height: 32),
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.of(context).pop();
+            },
+            icon: const Icon(Icons.arrow_back_rounded),
+            label: const Text('Go to Home'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF6B5FFF),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              elevation: 0,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -77,6 +77,7 @@ class DownloadManagerProvider extends ChangeNotifier {
   
   Map<String, CancelToken> _cancelTokens = {};
   Map<String, bool> _pausedDownloads = {}; // id -> isPaused
+  Map<String, String> _cancellationReason = {}; // id -> reason (user_cancelled, network_error, etc.)
 
   List<DownloadedVideo> get downloadedVideos => _downloadedVideos;
   List<ActiveDownload> get activeDownloads => _activeDownloads;
@@ -91,6 +92,7 @@ class DownloadManagerProvider extends ChangeNotifier {
 
   bool isDownloading(String id) => _cancelTokens.containsKey(id);
   bool isDownloadPaused(String id) => _pausedDownloads[id] ?? false;
+  String getCancellationReason(String id) => _cancellationReason[id] ?? 'unknown';
 
   DownloadManagerProvider() {
     _loadDownloadedVideos();
@@ -99,12 +101,9 @@ class DownloadManagerProvider extends ChangeNotifier {
   /// Load list of previously downloaded videos
   Future<void> _loadDownloadedVideos() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final libraryFile = File('${dir.path}/library.json');
-      
-      if (libraryFile.existsSync()) {
-        _scanDownloadedVideos();
-      }
+      // Always scan the videos directory, regardless of library.json
+      // This ensures downloads persist even after app reinstall during development
+      await _scanDownloadedVideos();
     } catch (e) {
       debugPrint('Error loading downloaded videos: $e');
     }
@@ -116,8 +115,12 @@ class DownloadManagerProvider extends ChangeNotifier {
       final dir = await getApplicationDocumentsDirectory();
       final videosDir = Directory('${dir.path}/videos');
       
+      debugPrint('📂 Scanning for videos in: ${videosDir.path}');
+      
       if (videosDir.existsSync()) {
         final files = videosDir.listSync();
+        debugPrint('📂 Found ${files.length} files in videos directory');
+        
         for (var file in files) {
           if (file is File && !file.path.endsWith('.download')) {
             final stat = file.statSync();
@@ -130,9 +133,13 @@ class DownloadManagerProvider extends ChangeNotifier {
                 downloadedAt: stat.modified,
               ),
             );
+            debugPrint('✅ Loaded video: ${file.path.split('/').last}');
           }
         }
         notifyListeners();
+        debugPrint('📂 Total downloaded videos: ${_downloadedVideos.length}');
+      } else {
+        debugPrint('📂 Videos directory does not exist yet');
       }
     } catch (e) {
       debugPrint('Error scanning downloaded videos: $e');
@@ -149,14 +156,23 @@ class DownloadManagerProvider extends ChangeNotifier {
     final id = url.hashCode.toString();
     
     try {
+      debugPrint('🔵 Starting download for: $url');
+      debugPrint('📥 File will be saved as: $fileName');
+      
       final dir = await getApplicationDocumentsDirectory();
       final videosDir = Directory('${dir.path}/videos');
       
+      debugPrint('📂 App documents directory: ${dir.path}');
+      debugPrint('📂 Videos directory: ${videosDir.path}');
+      
       if (!videosDir.existsSync()) {
         videosDir.createSync(recursive: true);
+        debugPrint('📂 Created videos directory: ${videosDir.path}');
       }
 
       final filePath = '${videosDir.path}/$fileName';
+      debugPrint('💾 Full file path: $filePath');
+      
       final cancelToken = CancelToken();
       _cancelTokens[id] = cancelToken;
       _pausedDownloads[id] = false;
@@ -171,11 +187,13 @@ class DownloadManagerProvider extends ChangeNotifier {
       _activeDownloads.add(activeDownload);
       notifyListeners();
 
+      debugPrint('📥 Dio download starting...');
       await _dio.download(
         url,
         filePath,
         cancelToken: cancelToken,
         onReceiveProgress: (received, total) {
+          debugPrint('📥 Progress: $received / $total bytes');
           if (total != -1) {
             final progress = (received / total) * 100;
             activeDownload.progress = progress;
@@ -186,31 +204,44 @@ class DownloadManagerProvider extends ChangeNotifier {
           }
         },
       );
+      debugPrint('📥 Dio download finished');
+
+      // Verify file exists before adding to library
+      final file = File(filePath);
+      if (!file.existsSync()) {
+        debugPrint('❌ ERROR: Downloaded file does not exist at: $filePath');
+        return null;
+      }
 
       // Add to completed library
       final video = DownloadedVideo(
         id: id,
         name: fileName,
         filePath: filePath,
-        fileSize: File(filePath).lengthSync(),
+        fileSize: file.lengthSync(),
         downloadedAt: DateTime.now(),
       );
 
+      debugPrint('✅ Download file size: ${video.fileSize} bytes');
+      debugPrint('✅ File verified at: $filePath');
       _downloadedVideos.add(video);
       _activeDownloads.removeWhere((d) => d.id == id);
       _cancelTokens.remove(id);
       _pausedDownloads.remove(id);
       
       notifyListeners();
-      debugPrint('Download completed: $filePath');
+      debugPrint('✅ Download completed: $filePath (${video.fileSize} bytes)');
       
       return filePath;
     } on DioException catch (e) {
       // Handle cancellation and other dio errors
       if (e.type == DioExceptionType.cancel) {
-        debugPrint('Download cancelled by user: $id');
+        debugPrint('❌ Download cancelled by user: $id');
+        _cancellationReason[id] = 'user_cancelled';
       } else {
-        debugPrint('Download error: ${e.message}');
+        debugPrint('❌ Dio Error - Type: ${e.type}, Message: ${e.message}');
+        debugPrint('❌ Response: ${e.response?.statusCode} - ${e.response?.statusMessage}');
+        _cancellationReason[id] = 'network_error';
       }
       
       // Clean up
@@ -234,7 +265,8 @@ class DownloadManagerProvider extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (e) {
-      debugPrint('Unexpected download error: $e');
+      debugPrint('❌ Unexpected error: ${e.runtimeType} - $e');
+      _cancellationReason[id] = 'other_error';
       _activeDownloads.removeWhere((d) => d.id == id);
       _cancelTokens.remove(id);
       _pausedDownloads.remove(id);
@@ -281,6 +313,9 @@ class DownloadManagerProvider extends ChangeNotifier {
       }
       
       final active = _activeDownloads[activeIndex];
+      
+      // Mark as user-cancelled before removing
+      _cancellationReason[id] = 'user_cancelled';
       
       // Cancel the download token - this will throw DioException
       final cancelToken = _cancelTokens[id];
