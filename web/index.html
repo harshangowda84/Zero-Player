@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DirectFlow Player - Video Hub</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 500px;
+            width: 100%;
+        }
+
+        .header {
+            text-align: center;
+            color: white;
+            margin-bottom: 40px;
+        }
+
+        .header h1 {
+            font-size: 2rem;
+            font-weight: 700;
+            margin-bottom: 8px;
+            letter-spacing: -0.5px;
+        }
+
+        .header p {
+            font-size: 0.95rem;
+            opacity: 0.9;
+            font-weight: 500;
+        }
+
+        .video-card {
+            background: white;
+            border-radius: 20px;
+            overflow: hidden;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            animation: slideUp 0.6s ease-out;
+        }
+
+        @keyframes slideUp {
+            from {
+                opacity: 0;
+                transform: translateY(30px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .thumbnail-wrapper {
+            position: relative;
+            width: 100%;
+            padding-bottom: 56.25%;
+            background: #f0f0f0;
+            overflow: hidden;
+        }
+
+        .thumbnail {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .play-icon {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 80px;
+            height: 80px;
+            background: rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            backdrop-filter: blur(10px);
+            z-index: 2;
+            animation: pulse 2s infinite;
+        }
+
+        .play-icon::after {
+            content: '▶';
+            color: white;
+            font-size: 2.5rem;
+            margin-left: 4px;
+        }
+
+        @keyframes pulse {
+            0%, 100% {
+                box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.7);
+            }
+            50% {
+                box-shadow: 0 0 0 20px rgba(255, 255, 255, 0);
+            }
+        }
+
+        .video-info {
+            padding: 24px;
+        }
+
+        .filename {
+            font-size: 1.3rem;
+            font-weight: 700;
+            color: #1a1a1a;
+            margin-bottom: 8px;
+            word-break: break-word;
+            line-height: 1.3;
+        }
+
+        .file-details {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 20px;
+            font-size: 0.9rem;
+            color: #666;
+        }
+
+        .detail-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            background: #f0f0f0;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-weight: 500;
+        }
+
+        .detail-badge::before {
+            font-size: 1rem;
+        }
+
+        .badge-duration::before {
+            content: '⏱️';
+        }
+
+        .badge-quality::before {
+            content: '🎬';
+        }
+
+        .actions {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+        }
+
+        .btn {
+            padding: 14px 24px;
+            border: none;
+            border-radius: 12px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            text-decoration: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            letter-spacing: 0.3px;
+        }
+
+        .btn-play {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            box-shadow: 0 10px 30px rgba(102, 126, 234, 0.3);
+        }
+
+        .btn-play:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 15px 40px rgba(102, 126, 234, 0.4);
+        }
+
+        .btn-play:active {
+            transform: translateY(0);
+        }
+
+        .btn-download {
+            background: white;
+            color: #667eea;
+            border: 2px solid #667eea;
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+        }
+
+        .btn-download:hover {
+            background: #f8f8f8;
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
+        }
+
+        .btn-download:active {
+            transform: translateY(0);
+        }
+
+        .btn::before {
+            font-size: 1.2rem;
+        }
+
+        .btn-play::before {
+            content: '▶️';
+        }
+
+        .btn-download::before {
+            content: '⬇️';
+        }
+
+        .footer {
+            text-align: center;
+            color: white;
+            margin-top: 40px;
+            font-size: 0.9rem;
+            opacity: 0.8;
+        }
+
+        @media (max-width: 600px) {
+            .header h1 {
+                font-size: 1.5rem;
+            }
+
+            .video-info {
+                padding: 20px;
+            }
+
+            .filename {
+                font-size: 1.1rem;
+            }
+
+            .btn {
+                padding: 12px 20px;
+                font-size: 0.95rem;
+            }
+        }
+
+        @media (max-width: 400px) {
+            .header h1 {
+                font-size: 1.3rem;
+            }
+
+            .actions {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🎬 DirectFlow Player</h1>
+            <p>Stream & Download Videos Instantly</p>
+        </div>
+
+        <div class="video-card">
+            <div class="thumbnail-wrapper">
+                <canvas id="thumbnail" class="thumbnail"></canvas>
+                <div class="play-icon"></div>
+            </div>
+
+            <div class="video-info">
+                <div class="filename" id="filename">Nilave 2026</div>
+
+                <div class="file-details">
+                    <div class="detail-badge badge-duration" id="duration">2:45:00</div>
+                    <div class="detail-badge badge-quality">4K</div>
+                </div>
+
+                <div class="actions">
+                    <button id="playBtn" class="btn btn-play">Play Now</button>
+                    <button id="downloadBtn" class="btn btn-download">Download</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="footer">
+            <p>💡 Tap any button to open DirectFlow Player app</p>
+        </div>
+    </div>
+
+    <script>
+        // Video URL - Base64 encoded (obfuscated from easy inspection)
+        const videoUrl = atob('aHR0cHM6Ly9jZG4uanVpY3lieXRzLnNpdGUvZmlsZXMvd3d3LjFUYW1pbE1WLmdyaXBlXyAtIF9OaWxhdmVfMjAyNl9UZWx1Z3VfSFFfSERSaXBfLV94MjY0Xy1fQUFDXy1fMjUwTUIubWt2P3Rva2VuPWU4YzU5YjM3MWVhNmU3MzRlOGM2NmJhNjYxOTMzYmQwJmV4cD0xNzc2Mjc5NTIx');
+
+        function generateGradientThumbnail() {
+            const canvas = document.getElementById('thumbnail');
+            const ctx = canvas.getContext('2d');
+            
+            canvas.width = 800;
+            canvas.height = 450;
+
+            const gradient = ctx.createLinearGradient(0, 0, 800, 450);
+            const colors = [
+                ['#667eea', '#764ba2'],
+                ['#f093fb', '#f5576c'],
+                ['#4facfe', '#00f2fe'],
+                ['#43e97b', '#38f9d7'],
+                ['#fa709a', '#fee140'],
+                ['#30cfd0', '#330867']
+            ];
+            
+            const selectedColor = colors[Math.floor(Math.random() * colors.length)];
+            gradient.addColorStop(0, selectedColor[0]);
+            gradient.addColorStop(1, selectedColor[1]);
+
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 800, 450);
+
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+            for (let i = 0; i < 3; i++) {
+                ctx.beginPath();
+                ctx.arc(
+                    Math.random() * 800,
+                    Math.random() * 450,
+                    Math.random() * 200 + 100,
+                    0,
+                    Math.PI * 2
+                );
+                ctx.fill();
+            }
+
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+            ctx.beginPath();
+            ctx.arc(400, 225, 80, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.beginPath();
+            ctx.moveTo(370, 210);
+            ctx.lineTo(370, 240);
+            ctx.lineTo(430, 225);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        document.getElementById('playBtn').addEventListener('click', function() {
+            // Build deep link with proper single encoding
+            const deepLink = 'myplayer://play?url=' + encodeURIComponent(videoUrl);
+            window.location.href = deepLink;
+        });
+
+        document.getElementById('downloadBtn').addEventListener('click', function() {
+            const filename = document.getElementById('filename').textContent;
+            // Build deep link with proper single encoding
+            const deepLink = 'myplayer://download?url=' + encodeURIComponent(videoUrl) + '&name=' + encodeURIComponent(filename);
+            window.location.href = deepLink;
+        });
+
+        // Generate thumbnail on load
+        window.addEventListener('load', generateGradientThumbnail);
+    </script>
+</body>
+</html>

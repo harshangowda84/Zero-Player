@@ -158,9 +158,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             child: TextField(
               controller: dialogUrlController,
               focusNode: focusNode,
-              keyboardType: TextInputType.url,
+              obscureText: false,
+              keyboardType: TextInputType.text,
               autocorrect: false,
               enableSuggestions: false,
+              enableInteractiveSelection: true,
               spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
               decoration: InputDecoration(
                 hintText: 'Enter or paste URL...',
